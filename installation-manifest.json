@@ -16,22 +16,22 @@
   },
   {
     "file": "clock.sh",
-    "bytes": 6860,
-    "sha256": "c15254d59270a337853eda27691a43894b28e7a1e4324c0bdca976387ef46bea"
+    "bytes": 12511,
+    "sha256": "16b167d03444a500b3115b35a0db18964c0afd016b1fd1d861b648defaaeb491"
   },
   {
     "file": "config.xml",
     "bytes": 289,
-    "sha256": "9e5a207f8d4f01e8f45add4a7ae9dbd1cdaf9e769e1c1a24a66a3edcd4cbd8df"
+    "sha256": "dee14c60765265ecc2e0ae25353e37a5edcd386e1637ccf71a8b8b74aa6f3718"
   },
   {
     "file": "launch.sh",
-    "bytes": 367,
-    "sha256": "f8dddec107f4662d163f8ea44df26c5499131f7314bb15af3b582081c5580613"
+    "bytes": 379,
+    "sha256": "a5f4732a656b0012b140e74911bb03d671d69f0cf49b08176a6fd0b1855af01c"
   },
   {
     "file": "menu.json",
-    "bytes": 273,
-    "sha256": "7c8e8474c18134e53d8fe41e4be6ff44c0083e01e5f310253cb4b63a938e0bd3"
+    "bytes": 382,
+    "sha256": "2097249c0f83dbe574a167f2d7ef845913aa2b02436705f70e525fd4181d1d36"
   }
 ]

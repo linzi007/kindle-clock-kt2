@@ -9,6 +9,10 @@
       "action": "sh ./launch.sh start"
     },
     {
+      "name": "Clock: Suspend Test (about 1 min)",
+      "action": "sh ./launch.sh suspendtest"
+    },
+    {
       "name": "Clock: Stop",
       "action": "sh ./launch.sh stop"
     }
