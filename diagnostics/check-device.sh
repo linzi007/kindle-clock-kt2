@@ -18,7 +18,7 @@ umask 077
         if [ -r "$p" ]; then echo "$p"; cat "$p"; fi
     done
     echo '=== Battery ==='
-    for p in /sys/class/power_supply/*/type /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/temp /sys/devices/system/*battery/*/battery_capacity; do
+    for p in /sys/class/power_supply/*/type /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/temp /sys/class/power_supply/*/current_now /sys/class/power_supply/*/voltage_now /sys/class/power_supply/*/online /sys/devices/system/*battery/*/battery_capacity; do
         if [ -r "$p" ]; then echo "$p"; cat "$p"; fi
     done
     command -v gasgauge-info >/dev/null 2>&1 && gasgauge-info -s
@@ -39,6 +39,7 @@ umask 077
     echo '=== Power and rotation properties ==='
     lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null
     lipc-get-prop com.lab126.winmgr orientationLock 2>/dev/null
+    lipc-get-prop com.lab126.powerd rtcWakeup 2>/dev/null
     echo '=== Completed ==='
 } > "$REPORT" 2>&1
 sync
