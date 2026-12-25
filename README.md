@@ -40,7 +40,9 @@ sh scripts/fetch-fbink.sh
 中文菜单项等价于给 `clock.sh` 传语言参数：`sh launch.sh start zh` / `sh launch.sh preview zh`；英文为 `en`（默认）。中文界面显示：
 
 - 顶部：`厦门 · 中国`；日期：`2026年12月25日 星期五`；时间仍是 24 小时制 `HH:MM`
-- 天气状况用 wttr.in 的 `lang=zh-cn` 返回（例如“小雨”“多云”），温度为 `16°C`
+- 日期下一行：`农历丙午年冬月十七 · 圣诞节`。显示农历年月日和当日节日，节气也在这里（`大雪`、`冬至`）；数据在 `clock/lunar.txt`（2025–2040，共 5844 天，由 `scripts/gen-lunar.py` 用 lunar_python 1.5.0 生成），超出范围的日期只是不显示这一行
+- 天气状况用 wttr.in 的 `lang=zh-cn` 返回（例如“小雨”“多云”）
+- 温度：大号 `今日 14~19°C` 是一天的最高/最低温范围（wttr.in `format=j1` 的 `maxtempC` / `mintempC`），下面的小字 `现在 19°C` 是当前温度；取不到范围时退回只显示当前温度
 - 底部：`天气更新 23:17  |  电量 92%`；预览提示：`测试：2 分钟后返回主界面` / `长按电源键重启，退出时钟`
 - 中文字体用设备内置的 `/usr/java/lib/fonts/STHeitiMedium.ttf`，没有则用 `STSongMedium.ttf`；两者都找不到或预检失败时会在启动前报错退出
 - 中文/英文切换后，缓存的天气状况文案要等下一次成功更新才会切到当前语言
@@ -70,7 +72,7 @@ sh -n scripts/fetch-fbink.sh
 python3 tests/verify-clock.py
 ```
 
-模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、Wi-Fi 用后关闭、governor 恢复、suspend 成功/失败路径，以及中文界面日期/文案/中文字体选择和中文字体缺失。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的七个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
+模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、Wi-Fi 用后关闭、governor 恢复、suspend 成功/失败路径、中文界面日期/文案/中文字体选择、中文字体缺失、农历行、温度范围和无 lunar.txt 的降级。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的八个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
 
 ## 来源与许可说明
 

@@ -142,6 +142,14 @@ date_line() {
     fi
 }
 
+lunar_line() {
+    [ "$UI_LANG" = zh ] || return 0
+    _key=$(date '+%Y%m%d')
+    _line=$(grep "^${_key}|" "$BASE/lunar.txt" 2>/dev/null | head -1)
+    [ -n "$_line" ] || return 0
+    printf '%s' "${_line#*|}"
+}
+
 if [ "$UI_LANG" = zh ]; then
     STR_CITY='厦门 · 中国'
     STR_NO_WEATHER='天气不可用'
@@ -159,10 +167,14 @@ else
 fi
 CONDITION=$STR_NO_WEATHER
 WEATHER_AT='--:--'
+TEMP_LOW=''
+TEMP_HIGH=''
 if [ -s "$STATE/weather.txt" ]; then
     CONDITION=$(sed -n '1p' "$STATE/weather.txt")
     TEMPERATURE=$(sed -n '2p' "$STATE/weather.txt")
     WEATHER_AT=$(sed -n '3p' "$STATE/weather.txt")
+    TEMP_LOW=$(sed -n '4p' "$STATE/weather.txt")
+    TEMP_HIGH=$(sed -n '5p' "$STATE/weather.txt")
 fi
 draw() {
     FLASH=$1
@@ -170,8 +182,20 @@ draw() {
     text 24 65 690 "$STR_CITY" || return 1
     text 144 180 350 "$(date '+%H:%M')" || return 1
     text 28 355 385 "$(date_line)" || return 1
+    _SUBLINE=$(lunar_line)
+    if [ -n "$_SUBLINE" ]; then text 24 398 360 "$_SUBLINE" || return 1; fi
     text 32 465 280 "$CONDITION" || return 1
-    text 64 535 170 "$TEMPERATURE" || return 1
+    if [ -n "$TEMP_LOW" ] && [ -n "$TEMP_HIGH" ]; then
+        if [ "$UI_LANG" = zh ]; then
+            text 64 535 170 "今日 ${TEMP_LOW}~${TEMP_HIGH}°C" || return 1
+            text 22 603 155 "现在 $TEMPERATURE" || return 1
+        else
+            text 64 535 170 "Today ${TEMP_LOW}~${TEMP_HIGH}°C" || return 1
+            text 22 603 155 "Now $TEMPERATURE" || return 1
+        fi
+    else
+        text 64 535 170 "$TEMPERATURE" || return 1
+    fi
     BAT=$(cat "$BATTERY" 2>/dev/null)
     case "$BAT" in ''|*[!0-9]*) BAT='--' ;; esac
     if [ "$UI_LANG" = zh ]; then
@@ -242,7 +266,19 @@ weather() {
     CONDITION=$C
     if [ "$UI_LANG" = zh ]; then TEMPERATURE="${T%C}°C"; else TEMPERATURE=$T; fi
     WEATHER_AT=$(date '+%H:%M')
-    printf '%s\n%s\n%s\n' "$CONDITION" "$TEMPERATURE" "$WEATHER_AT" > "$STATE/weather.txt.tmp"
+    TEMP_LOW=''
+    TEMP_HIGH=''
+    # wttr.in's text format has no working %H/%L, so ask its j1 JSON for today's
+    # forecast range. A failed range lookup leaves the current temperature only.
+    RANGE_JSON=$(curl -fLsS --connect-timeout 5 --max-time 12 \
+        'https://wttr.in/Xiamen?format=j1&lang=zh-cn' 2>>"$STATE/weather-error.txt") || RANGE_JSON=''
+    if [ -n "$RANGE_JSON" ]; then
+        TEMP_HIGH=$(printf '%s' "$RANGE_JSON" | tr ',' '\n' | sed -n 's/.*"maxtempC":"\([-0-9][0-9]*\)".*/\1/p' | head -1)
+        TEMP_LOW=$(printf '%s' "$RANGE_JSON" | tr ',' '\n' | sed -n 's/.*"mintempC":"\([-0-9][0-9]*\)".*/\1/p' | head -1)
+        case "$TEMP_LOW" in ''|*[!0-9-]*) TEMP_LOW='' ;; esac
+        case "$TEMP_HIGH" in ''|*[!0-9-]*) TEMP_HIGH='' ;; esac
+    fi
+    printf '%s\n%s\n%s\n%s\n%s\n' "$CONDITION" "$TEMPERATURE" "$WEATHER_AT" "$TEMP_LOW" "$TEMP_HIGH" > "$STATE/weather.txt.tmp"
     mv "$STATE/weather.txt.tmp" "$STATE/weather.txt"
     echo "Weather updated: $CONDITION / $TEMPERATURE"
 }
