@@ -42,6 +42,20 @@ def maybe_resume():
     Path(p).write_text('resumed')
 
 
+def wifi_cm_state():
+    mode = os.environ.get('CLOCK_TEST_WIFI_MODE', '')
+    if mode == 'delayed':
+        counter = Path(os.environ['CLOCK_TEST_WIFI_COUNTER'])
+        n = int(counter.read_text()) if counter.exists() else 0
+        counter.write_text(str(n + 1))
+        return 'CONNECTED' if n >= int(os.environ['CLOCK_TEST_WIFI_DELAY']) else 'PENDING'
+    if mode == 'reset-recovers':
+        return 'CONNECTED' if Path(os.environ['CLOCK_TEST_WIFI_RESET']).exists() else 'PENDING'
+    if mode == 'never':
+        return 'PENDING'
+    return 'DISCONNECTED' if os.environ['CLOCK_TEST_CASE'] == 'wifi-disconnected' else 'CONNECTED'
+
+
 if name == 'date':
     maybe_resume()
     maybe_stop()
@@ -59,13 +73,16 @@ elif name == 'rtcwake':
 elif name == 'lipc-get-prop':
     prop = args[-1]
     if prop == 'cmState':
-        print('DISCONNECTED' if os.environ['CLOCK_TEST_CASE'] == 'wifi-disconnected' else 'CONNECTED')
+        print(wifi_cm_state())
     elif prop == 'wirelessEnable':
         print(os.environ.get('CLOCK_TEST_WIFI', '1'))
     elif prop == 'preventScreenSaver':
         print('0')
     else:
         print('1')
+elif name == 'lipc-set-prop' and os.environ.get('CLOCK_TEST_WIFI_MODE') == 'reset-recovers' \
+        and args[:3] == ['com.lab126.cmd', 'wirelessEnable', '0']:
+    Path(os.environ['CLOCK_TEST_WIFI_RESET']).write_text('1')
 elif name == 'curl':
     if os.environ['CLOCK_TEST_CASE'] == 'malformed':
         print('<html>error|oops</html>')
@@ -121,7 +138,11 @@ def build_case(name, scenario):
            'CLOCK_TEST_STOP': str(case / 'clock.stop'),
            'CLOCK_TEST_POWER_STATE': str(case / 'power-state'),
            'CLOCK_TEST_WAKEALARM': str(case / 'wakealarm'),
-           'CLOCK_TEST_WIFI': '1'}
+           'CLOCK_TEST_WIFI': '1',
+           'CLOCK_TEST_WIFI_MODE': '',
+           'CLOCK_TEST_WIFI_COUNTER': str(case / 'wifi-counter'),
+           'CLOCK_TEST_WIFI_RESET': str(case / 'wifi-reset'),
+           'CLOCK_TEST_WIFI_DELAY': '5'}
     return case, env
 
 
@@ -238,3 +259,40 @@ result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'sleep-test'], env=en
                         capture_output=True, text=True, timeout=5)
 assert result.returncode != 0
 print('retired sleep mode rejected: passed')
+
+# --- Wi-Fi reconnect handling ----------------------------------------------
+# cmState stays PENDING for a few polls, then CONNECTED: no radio bounce.
+case, env = build_case('wifi-delayed', 'success')
+env['CLOCK_TEST_WIFI_MODE'] = 'delayed'
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+assert (case / 'app/runtime/weather.txt').exists()
+first_curl = next(i for i, c in enumerate(calls) if c[0] == 'curl')
+bounce0 = ['lipc-set-prop', 'com.lab126.cmd', 'wirelessEnable', '0']
+assert not any(c == bounce0 for c in calls[:first_curl]), 'delayed connect must not bounce the radio'
+print('wifi-delayed: passed')
+
+# cmState stays PENDING until the 30s wait times out, then the bounce recovers.
+case, env = build_case('wifi-reset-recovers', 'success')
+env['CLOCK_TEST_WIFI_MODE'] = 'reset-recovers'
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+assert (case / 'app/runtime/weather.txt').exists()
+assert 'bouncing the radio' in result.stdout
+assert any(c[0] == 'curl' for c in calls)
+assert called(calls, 'lipc-set-prop', 'com.lab126.cmd', 'wirelessEnable', '0')
+print('wifi-reset-recovers: passed')
+
+# cmState never becomes CONNECTED: two waits, one bounce, no curl.
+case, env = build_case('wifi-never', 'success')
+env['CLOCK_TEST_WIFI_MODE'] = 'never'
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+assert not (case / 'app/runtime/weather.txt').exists()
+assert result.stdout.count('bouncing the radio') == 1
+assert 'Weather skipped: Wi-Fi state PENDING' in result.stdout
+assert not any(c[0] == 'curl' for c in calls)
+print('wifi-never: passed')

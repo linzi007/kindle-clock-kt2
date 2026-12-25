@@ -123,6 +123,16 @@ draw() {
     fi
     if [ "$FLASH" = 1 ]; then "$FBINK" -q -f -w -s; else "$FBINK" -q -w -s; fi
 }
+wait_for_connected() { # $1 = max seconds to wait for wifid to report CONNECTED
+    WIFI_TRIES=0
+    WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
+    while [ "$WIFI_STATE" != CONNECTED ] && [ "$WIFI_TRIES" -lt "$1" ]; do
+        sleep 1
+        WIFI_TRIES=$((WIFI_TRIES + 1))
+        WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
+    done
+    [ "$WIFI_STATE" = CONNECTED ]
+}
 ensure_wifi() {
     WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
     echo "Wi-Fi before weather request: ${WIFI_STATE:-unknown}"
@@ -134,13 +144,21 @@ ensure_wifi() {
         echo 'Weather skipped: Wi-Fi enable failed'
         return 1
     fi
-    WIFI_TRIES=0
-    while [ "$WIFI_STATE" != CONNECTED ] && [ "$WIFI_TRIES" -lt 20 ]; do
-        sleep 1
-        WIFI_TRIES=$((WIFI_TRIES + 1))
-        WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
-    done
-    printf 'Wi-Fi state: %s\n' "${WIFI_STATE:-unknown}" >> "$STATE/weather-error.txt"
+    # After a suspend the reassociation can take 15-30s or longer. When wifid
+    # has given up (CONN_TIMEOUT), setting wirelessEnable 1 again alone does
+    # not start a new attempt. Wait 30s, then bounce the radio once and wait
+    # up to 60s more before declaring the network unavailable.
+    if ! wait_for_connected 30; then
+        echo "Wi-Fi ${WIFI_STATE:-unknown} after 30s; bouncing the radio"
+        lipc-set-prop com.lab126.cmd wirelessEnable 0 >>"$STATE/weather-error.txt" 2>&1
+        sleep 5
+        if ! lipc-set-prop com.lab126.cmd wirelessEnable 1 >>"$STATE/weather-error.txt" 2>&1; then
+            echo 'Wi-Fi reset failed: could not enable the radio again.' >> "$STATE/weather-error.txt"
+        fi
+        wait_for_connected 60
+    fi
+    WIFI_ENABLE=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)
+    printf 'Wi-Fi state: %s (wirelessEnable %s)\n' "${WIFI_STATE:-unknown}" "${WIFI_ENABLE:-unknown}" >> "$STATE/weather-error.txt"
     if [ "$WIFI_STATE" != CONNECTED ]; then
         echo 'Wi-Fi is not connected. Connect a saved network in Kindle Settings.' >> "$STATE/weather-error.txt"
         echo "Weather skipped: Wi-Fi state ${WIFI_STATE:-unknown}"
