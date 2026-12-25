@@ -43,9 +43,9 @@ sh scripts/fetch-fbink.sh
 
 旧版删掉深休眠后，时钟运行时整机一直保持 CPU 唤醒，天气请求后也不关 Wi-Fi，因此插着 USB 仍可能净掉电。本版在天气请求后关闭 Wi-Fi（退出时恢复原值）、把 CPU governor 设为 `powersave`（退出时恢复），并新增 `Clock: Suspend Test`：用 `/sys/class/rtc/rtc*/wakealarm` 加 `echo mem > /sys/power/state` 在每分钟之间 suspend。
 
-历史上用 `rtcwake`（rtc1）做的 20 秒休眠测试等到 111 秒才返回，所以旧版删掉了休眠。新的 wakealarm 写法按社区资料避开了 powerd 的 `rtcWakeup` 覆盖路径；必须先在 KT2 上跑 **Clock: Suspend Test**，`runtime/suspend-test.txt` / `runtime/clock.log` 显示 3/3 PASS 后，**Clock: Start** 才会启用 suspend。测试失败或运行中连续 3 次 suspend 失败会退回保持唤醒模式。**这条 suspend 路径尚未在 KT2 实机验证。**
+历史上用 `rtcwake`（rtc1）做的 20 秒休眠测试等到 111 秒才返回，所以旧版删掉了休眠。新的 wakealarm 写法按社区资料避开了 powerd 的 `rtcWakeup` 覆盖路径；必须先在 KT2 上跑 **Clock: Suspend Test**，`runtime/suspend-test.txt` / `runtime/clock.log` 显示 3/3 PASS 后，**Clock: Start** 才会启用 suspend。测试失败或运行中连续 3 次 suspend 失败会退回保持唤醒模式。**2026-12-25 已在这台 KT2 实机验证：Clock: Suspend Test 3/3 PASS，3 轮分别 20s / 20s / 19s 醒来。**
 
-持续运行时曾出现 Wi-Fi 状态持续为 `PENDING`，网络重连问题仍待调查。天气可能保留旧值，应查看其更新时间。以上改动已通过本地模拟回归，仍需用户完成实机验证。
+持续运行时曾出现 Wi-Fi 状态持续为 `PENDING`，网络重连问题仍待调查。天气可能保留旧值，应查看其更新时间。以上改动已通过本地模拟回归，并在 KT2 上完成 suspend 测试；Clock: Start 下的长期耗电表现尚待观察。
 
 正常退出会恢复 Kindle 主界面、原屏保属性、Wi-Fi 和 CPU governor 原值；这次界面重新加载可能出现启动画面。日志位于 `extensions/clock/runtime/clock.log`，天气错误在同目录 `weather-error.txt`。
 
