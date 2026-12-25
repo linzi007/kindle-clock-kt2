@@ -210,6 +210,16 @@ draw() {
     fi
     if [ "$FLASH" = 1 ]; then "$FBINK" -q -f -w -s; else "$FBINK" -q -w -s; fi
 }
+
+# Only HH:MM changes most minutes. Clear just the time rectangle in the
+# framebuffer, redraw it and send a DU (partial, no flash) update for that
+# region instead of flashing the whole screen every minute.
+TIME_REGION='top=180,left=24,width=552,height=270'
+draw_time() {
+    "$FBINK" -q -b -k "$TIME_REGION" || return 1
+    text 144 180 350 "$(date '+%H:%M')" || return 1
+    "$FBINK" -q -w -W DU -s "$TIME_REGION" || return 1
+}
 ensure_wifi() {
     WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
     echo "Wi-Fi before weather request: ${WIFI_STATE:-unknown}"
@@ -400,10 +410,15 @@ while [ ! -f "$STOP" ]; do
     if [ "$MODE" = preview ] && [ "$NOW" -ge "$ENDS" ]; then break; fi
     MINUTE=$(date '+%Y%m%d%H%M')
     if [ "$MINUTE" != "$LAST_MINUTE" ]; then
-        FLASH=0
-        case "$(date '+%M')" in *0|*5) FLASH=1 ;; esac
-        [ -z "$LAST_MINUTE" ] && FLASH=1
-        draw "$FLASH" || exit 1
+        _MM=$(date '+%M')
+        FULL=0
+        case "$_MM" in 00|30) FULL=1 ;; esac
+        [ -z "$LAST_MINUTE" ] && FULL=1
+        if [ "$FULL" = 1 ]; then
+            draw 1 || exit 1
+        else
+            draw_time || exit 1
+        fi
         LAST_MINUTE=$MINUTE
     fi
     # Retry failed requests at most every 5 minutes; successful data every hour.

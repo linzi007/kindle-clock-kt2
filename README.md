@@ -28,7 +28,7 @@ sh scripts/fetch-fbink.sh
 
 从 KUAL 选择：
 
-- **Clock: 中文 · 开始** / **Clock: Start (English)**：持续运行，每分钟刷新，每五分钟完整刷新减少残影。只有 `runtime/suspend-ok` 存在且找到可写 RTC wakealarm 时才在两次刷新之间 suspend；否则走保持唤醒模式。
+- **Clock: 中文 · 开始** / **Clock: Start (English)**：持续运行，每分钟刷新。平时只局部刷新 `HH:MM` 区域（不整屏闪），每 30 分钟整屏完整刷新一次减少残影。只有 `runtime/suspend-ok` 存在且找到可写 RTC wakealarm 时才在两次刷新之间 suspend；否则走保持唤醒模式。
 - **Clock: 中文 · 测试（2 分钟）** / **Clock: Test (2 min, English)**：显示约两分钟后自动重新加载 Kindle 主界面。建议先用它检查显示和天气。
 - **Clock: Suspend Test (about 1 min)**：接管屏幕后做 3 轮、每轮 20 秒的 RTC 闹钟 + suspend 测试。3 轮都按预期醒来才写入 `runtime/suspend-ok`，结果写到 `runtime/suspend-test.txt` 和 `runtime/clock.log`；结束后自动恢复主界面。
 - **Clock: Stop**：写入停止请求；仅在仍能进入 KUAL 时可用。持续时钟会暂停主界面，通常需要长按电源键直到设备重启退出；可能需要约 40 秒。没有开机自启。
@@ -46,6 +46,10 @@ sh scripts/fetch-fbink.sh
 - 底部：`天气更新 23:17  |  电量 92%`；预览提示：`测试：2 分钟后返回主界面` / `长按电源键重启，退出时钟`
 - 中文字体用设备内置的 `/usr/java/lib/fonts/STHeitiMedium.ttf`，没有则用 `STSongMedium.ttf`；两者都找不到或预检失败时会在启动前报错退出
 - 中文/英文切换后，缓存的天气状况文案要等下一次成功更新才会切到当前语言
+
+### 屏幕刷新
+
+分钟变化时只清空并重画时间区域（`top=180,left=24,width=552,height=270`），用 FBInk `-W DU` 局部刷新，不整屏闪；首次进入、天气更新以及每 30 分钟（分钟为 `00`/`30`）才用 `draw 1` 做整屏 `-f` 完整刷新清残影（原先每 5 分钟）。想降低全刷频率可改 `clock.sh` 主循环里的 `case "$_MM" in 00|30)`；若某台设备上 DU 波形效果不好，可把 `draw_time` 的 `-W DU` 换成 `-W A2`。
 
 天气来自 `https://wttr.in/Xiamen?m&format=%C%7C%t`（中文界面追加 `&lang=zh-cn`）。成功后每小时更新，失败后最多每五分钟重试；连接超时 5 秒、单次请求最多 12 秒，连接 Wi-Fi 最多等待 20 秒。离线时仍显示时间；保留上次成功天气并显示更新时间，无缓存时显示 `Weather unavailable` / `天气不可用`。每次天气请求结束（成功或失败）都会执行 `wirelessEnable 0` 关掉 Wi-Fi，下一次请求再打开；退出时恢复进入前的 Wi-Fi 状态。运行期间 CPU governor 设为 `powersave`，退出时恢复原值。
 
@@ -72,7 +76,7 @@ sh -n scripts/fetch-fbink.sh
 python3 tests/verify-clock.py
 ```
 
-模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、Wi-Fi 用后关闭、governor 恢复、suspend 成功/失败路径、中文界面日期/文案/中文字体选择、中文字体缺失、农历行、温度范围和无 lunar.txt 的降级。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的八个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
+模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、Wi-Fi 用后关闭、governor 恢复、suspend 成功/失败路径、中文界面日期/文案/中文字体选择、中文字体缺失、农历行、温度范围、无 lunar.txt 的降级，以及时间区域的 DU 局部刷新。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的八个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
 
 ## 来源与许可说明
 

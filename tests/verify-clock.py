@@ -309,3 +309,18 @@ assert result.returncode == 0, (result.stdout, result.stderr)
 texts = [c[-1] for c in calls_of(case) if c[0] == 'fbink' and '-t' in c]
 assert '2027年1月15日 星期五' in texts
 print('lunar-missing: passed')
+
+# --- minute updates use a time-only DU partial refresh -----------------------
+case, env = build_case('partial-refresh', 'success')
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+du = [c for c in calls if c[:6] == ['fbink', '-q', '-w', '-W', 'DU', '-s']]
+assert du, 'expected partial DU updates for later minutes'
+assert all('top=180,left=24,width=552,height=270' in c for c in du), du[:2]
+region_clears = [c for c in calls if c[:4] == ['fbink', '-q', '-b', '-k'] and any('top=180' in a for a in c)]
+assert region_clears, 'time area must be cleared before the partial refresh'
+full_flashes = [c for c in calls if c[0] == 'fbink' and '-f' in c]
+assert len(full_flashes) == 1, full_flashes
+assert called(calls, 'fbink', '-q', '-w', '-s'), 'weather update still redraws the full screen'
+print('partial-refresh: passed')

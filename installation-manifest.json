@@ -16,13 +16,13 @@
   },
   {
     "file": "clock.sh",
-    "bytes": 16452,
-    "sha256": "816bafd025af7150b5a2fec4c9d108437eba2744ac02f29d9cf27283cec71f68"
+    "bytes": 16983,
+    "sha256": "683662d46ba6b07e8c888e2d6db4747bd7d6a186d5ed6bcbaef10eb67145a35a"
   },
   {
     "file": "config.xml",
     "bytes": 289,
-    "sha256": "0925059aac7f4104155fa0fc77ef38cce1cf609ffbe47c5406da9e8c6f75e026"
+    "sha256": "3f8e3050b0ad02ad73929a34cd2cb51fd1d375766319488ba71287a7f85c6ddc"
   },
   {
     "file": "launch.sh",
