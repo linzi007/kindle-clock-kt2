@@ -7,5 +7,5 @@ fi
 case "$1" in preview|start|suspendtest) ;; *) exit 1 ;; esac
 mkdir -p "$BASE/runtime"
 # Detach before stopping the stock GUI, which also closes KUAL.
-setsid sh "$BASE/clock.sh" "$1" </dev/null >>"$BASE/runtime/clock.log" 2>&1 &
+setsid sh "$BASE/clock.sh" "$1" "${2:-en}" </dev/null >>"$BASE/runtime/clock.log" 2>&1 &
 exit 0

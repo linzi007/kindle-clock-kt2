@@ -1,12 +1,20 @@
 {
   "items": [
     {
-      "name": "Clock: Test (2 min)",
-      "action": "sh ./launch.sh preview"
+      "name": "Clock: 中文 · 开始",
+      "action": "sh ./launch.sh start zh"
     },
     {
-      "name": "Clock: Start",
-      "action": "sh ./launch.sh start"
+      "name": "Clock: 中文 · 测试（2 分钟）",
+      "action": "sh ./launch.sh preview zh"
+    },
+    {
+      "name": "Clock: Start (English)",
+      "action": "sh ./launch.sh start en"
+    },
+    {
+      "name": "Clock: Test (2 min, English)",
+      "action": "sh ./launch.sh preview en"
     },
     {
       "name": "Clock: Suspend Test (about 1 min)",

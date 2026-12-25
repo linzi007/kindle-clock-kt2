@@ -36,6 +36,10 @@ umask 077
     done
     echo '=== Font candidates ==='
     ls -l /usr/java/lib/fonts/Palatino-Regular.ttf /usr/java/lib/fonts/Caecilia_LT_75_Bold.ttf 2>/dev/null
+    echo '=== Chinese font candidates ==='
+    ls -l /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf 2>/dev/null
+    echo '=== All font files ==='
+    ls -1 /usr/java/lib/fonts 2>/dev/null | head -80
     echo '=== Power and rotation properties ==='
     lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null
     lipc-get-prop com.lab126.winmgr orientationLock 2>/dev/null

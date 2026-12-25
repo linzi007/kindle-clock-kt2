@@ -16,22 +16,27 @@
   },
   {
     "file": "clock.sh",
-    "bytes": 12511,
-    "sha256": "16b167d03444a500b3115b35a0db18964c0afd016b1fd1d861b648defaaeb491"
+    "bytes": 16983,
+    "sha256": "683662d46ba6b07e8c888e2d6db4747bd7d6a186d5ed6bcbaef10eb67145a35a"
   },
   {
     "file": "config.xml",
     "bytes": 289,
-    "sha256": "dee14c60765265ecc2e0ae25353e37a5edcd386e1637ccf71a8b8b74aa6f3718"
+    "sha256": "3f8e3050b0ad02ad73929a34cd2cb51fd1d375766319488ba71287a7f85c6ddc"
   },
   {
     "file": "launch.sh",
-    "bytes": 379,
-    "sha256": "a5f4732a656b0012b140e74911bb03d671d69f0cf49b08176a6fd0b1855af01c"
+    "bytes": 390,
+    "sha256": "f8943b62fb01f0ad1022c86aab4ad5f6f6816571e1f5dde8bda8b87e6fe00c6a"
   },
   {
     "file": "menu.json",
-    "bytes": 382,
-    "sha256": "2097249c0f83dbe574a167f2d7ef845913aa2b02436705f70e525fd4181d1d36"
+    "bytes": 615,
+    "sha256": "8a8a4d1b87ae3466ac7be96c53ce5b7c9dff656a32b726d7a0013649a384eb70"
+  },
+  {
+    "file": "lunar.txt",
+    "bytes": 226257,
+    "sha256": "385db70d2431993bba0e293833b8f0cce732264dc105892f862dc066764ed34e"
   }
 ]

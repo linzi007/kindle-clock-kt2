@@ -67,7 +67,9 @@ elif name == 'lipc-get-prop':
     else:
         print('1')
 elif name == 'curl':
-    if os.environ['CLOCK_TEST_CASE'] == 'malformed':
+    if 'format=j1' in ' '.join(args) and os.environ.get('CLOCK_TEST_RANGE'):
+        print(os.environ['CLOCK_TEST_RANGE'])
+    elif os.environ['CLOCK_TEST_CASE'] == 'malformed':
         print('<html>error|oops</html>')
     elif os.environ['CLOCK_TEST_CASE'] == 'offline':
         sys.exit(7)
@@ -100,18 +102,23 @@ def build_case(name, scenario):
     fb.write_text(SHIM)
     fb.chmod(0o755)
     (case / 'font.ttf').write_text('mock font')
+    (case / 'font-heiti.ttf').write_text('mock heiti font')
+    (case / 'font-song.ttf').write_text('mock song font')
     (case / 'battery').write_text('92')
     (case / 'governor').write_text('ondemand')
     (case / 'power-state').write_text('')
     (case / 'wakealarm').write_text('0')
     script = (SOURCE
               .replace('/usr/java/lib/fonts/Palatino-Regular.ttf', str(case / 'font.ttf'))
+              .replace('/usr/java/lib/fonts/STHeitiMedium.ttf', str(case / 'font-heiti.ttf'))
+              .replace('/usr/java/lib/fonts/STSongMedium.ttf', str(case / 'font-song.ttf'))
               .replace('/tmp/xiamen-clock', str(case / 'clock'))
               .replace('/sys/class/power_supply/max77696-battery/capacity', str(case / 'battery'))
               .replace('/sys/power/state', str(case / 'power-state'))
               .replace('/sys/class/rtc/rtc*/wakealarm', str(case / 'wakealarm'))
               .replace('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor', str(case / 'governor')))
     (case / 'app/clock.sh').write_text(script)
+    shutil.copy('clock/lunar.txt', case / 'app/lunar.txt')
     (case / 'epoch').write_text('1800000000')
     env = {**os.environ,
            'PATH': str(case / 'bin') + ':' + os.environ['PATH'],
@@ -238,3 +245,82 @@ result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'sleep-test'], env=en
                         capture_output=True, text=True, timeout=5)
 assert result.returncode != 0
 print('retired sleep mode rejected: passed')
+
+# --- Chinese UI: localized date, labels and Chinese font -------------------
+case, env = build_case('chinese-ui', 'success')
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+rendered = [c for c in calls if c[0] == 'fbink' and '-t' in c
+            and not any('compute' in a for a in c)]
+texts = [c[-1] for c in rendered]
+assert '厦门 · 中国' in texts, texts
+assert '2027年1月15日 星期五' in texts, texts
+assert any(t.startswith('天气更新 ') and '电量 92%' in t for t in texts), texts
+assert '测试：2 分钟后返回主界面' in texts, texts
+assert any(t == '28°C' for t in texts), texts
+assert '农历丙午年腊月初八 · 腊八节' in texts, texts
+assert '大雪' not in ' '.join(texts)
+specs = [c[c.index('-t') + 1] for c in rendered]
+assert all('font-heiti' in s for s in specs), specs[:3]
+print('chinese-ui: passed')
+
+# Chinese UI without a Chinese font must fail before stopping the Kindle UI.
+case, env = build_case('chinese-no-font', 'success')
+(case / 'font-heiti.ttf').unlink()
+(case / 'font-song.ttf').unlink()
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode != 0
+assert 'Chinese font not found' in result.stdout
+assert not (case / 'calls.jsonl').exists(), 'must exit before any external command'
+print('chinese-no-font: passed')
+
+# Today's temperature range comes from wttr.in j1 JSON (first weather entry).
+RANGE_JSON = '{"weather":[{"mintempC":"8","maxtempC":"15"},{"mintempC":"1","maxtempC":"2"}]}'
+case, env = build_case('temp-range-en', 'success')
+env['CLOCK_TEST_RANGE'] = RANGE_JSON
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+texts = [c[-1] for c in calls_of(case) if c[0] == 'fbink' and '-t' in c]
+assert any(t == 'Today 8~15°C' for t in texts), texts
+assert any(t == 'Now 28C' for t in texts), texts
+lines = (case / 'app/runtime/weather.txt').read_text().splitlines()
+assert lines[3:5] == ['8', '15'], lines
+print('temp-range-en: passed')
+
+case, env = build_case('temp-range-zh', 'success')
+env['CLOCK_TEST_RANGE'] = RANGE_JSON
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode == 0, (result.stdout, result.stderr)
+texts = [c[-1] for c in calls_of(case) if c[0] == 'fbink' and '-t' in c]
+assert any(t == '今日 8~15°C' for t in texts), texts
+assert any(t == '现在 28°C' for t in texts), texts
+print('temp-range-zh: passed')
+
+# A missing lunar table (e.g. a date beyond the embedded range) is not fatal.
+case, env = build_case('lunar-missing', 'success')
+(case / 'app/lunar.txt').unlink()
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode == 0, (result.stdout, result.stderr)
+texts = [c[-1] for c in calls_of(case) if c[0] == 'fbink' and '-t' in c]
+assert '2027年1月15日 星期五' in texts
+print('lunar-missing: passed')
+
+# --- minute updates use a time-only DU partial refresh -----------------------
+case, env = build_case('partial-refresh', 'success')
+result = run(case, env, 'preview')
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+du = [c for c in calls if c[:6] == ['fbink', '-q', '-w', '-W', 'DU', '-s']]
+assert du, 'expected partial DU updates for later minutes'
+assert all('top=180,left=24,width=552,height=270' in c for c in du), du[:2]
+region_clears = [c for c in calls if c[:4] == ['fbink', '-q', '-b', '-k'] and any('top=180' in a for a in c)]
+assert region_clears, 'time area must be cleared before the partial refresh'
+full_flashes = [c for c in calls if c[0] == 'fbink' and '-f' in c]
+assert len(full_flashes) == 1, full_flashes
+assert called(calls, 'fbink', '-q', '-w', '-s'), 'weather update still redraws the full screen'
+print('partial-refresh: passed')
