@@ -100,12 +100,16 @@ def build_case(name, scenario):
     fb.write_text(SHIM)
     fb.chmod(0o755)
     (case / 'font.ttf').write_text('mock font')
+    (case / 'font-heiti.ttf').write_text('mock heiti font')
+    (case / 'font-song.ttf').write_text('mock song font')
     (case / 'battery').write_text('92')
     (case / 'governor').write_text('ondemand')
     (case / 'power-state').write_text('')
     (case / 'wakealarm').write_text('0')
     script = (SOURCE
               .replace('/usr/java/lib/fonts/Palatino-Regular.ttf', str(case / 'font.ttf'))
+              .replace('/usr/java/lib/fonts/STHeitiMedium.ttf', str(case / 'font-heiti.ttf'))
+              .replace('/usr/java/lib/fonts/STSongMedium.ttf', str(case / 'font-song.ttf'))
               .replace('/tmp/xiamen-clock', str(case / 'clock'))
               .replace('/sys/class/power_supply/max77696-battery/capacity', str(case / 'battery'))
               .replace('/sys/power/state', str(case / 'power-state'))
@@ -238,3 +242,32 @@ result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'sleep-test'], env=en
                         capture_output=True, text=True, timeout=5)
 assert result.returncode != 0
 print('retired sleep mode rejected: passed')
+
+# --- Chinese UI: localized date, labels and Chinese font -------------------
+case, env = build_case('chinese-ui', 'success')
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode == 0, (result.stdout, result.stderr)
+calls = calls_of(case)
+rendered = [c for c in calls if c[0] == 'fbink' and '-t' in c
+            and not any('compute' in a for a in c)]
+texts = [c[-1] for c in rendered]
+assert '厦门 · 中国' in texts, texts
+assert '2027年1月15日 星期五' in texts, texts
+assert any(t.startswith('天气更新 ') and '电量 92%' in t for t in texts), texts
+assert '测试：2 分钟后返回主界面' in texts, texts
+assert any(t == '28°C' for t in texts), texts
+specs = [c[c.index('-t') + 1] for c in rendered]
+assert all('font-heiti' in s for s in specs), specs[:3]
+print('chinese-ui: passed')
+
+# Chinese UI without a Chinese font must fail before stopping the Kindle UI.
+case, env = build_case('chinese-no-font', 'success')
+(case / 'font-heiti.ttf').unlink()
+(case / 'font-song.ttf').unlink()
+result = subprocess.run(['sh', str(case / 'app/clock.sh'), 'preview', 'zh'], env=env,
+                        text=True, capture_output=True, timeout=10)
+assert result.returncode != 0
+assert 'Chinese font not found' in result.stdout
+assert not (case / 'calls.jsonl').exists(), 'must exit before any external command'
+print('chinese-no-font: passed')

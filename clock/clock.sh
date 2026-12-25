@@ -3,10 +3,25 @@
 # Hardware verified on a KT2 (C6), firmware 5.12.2.2, 600x800 portrait display.
 BASE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 MODE=${1:-preview}
+UI_LANG=${2:-en}
 case "$MODE" in preview|start|suspendtest) ;; *) exit 1 ;; esac
+case "$UI_LANG" in zh|en) ;; *) UI_LANG=en ;; esac
 export TZ=CST-8 LC_ALL=C
 FBINK="$BASE/bin/fbink"
 FONT=/usr/java/lib/fonts/Palatino-Regular.ttf
+if [ "$UI_LANG" = zh ]; then
+    # The KT2 firmware ships these Chinese fonts in its system font folder.
+    FONT=''
+    if [ -r /usr/java/lib/fonts/STHeitiMedium.ttf ]; then
+        FONT=/usr/java/lib/fonts/STHeitiMedium.ttf
+    elif [ -r /usr/java/lib/fonts/STSongMedium.ttf ]; then
+        FONT=/usr/java/lib/fonts/STSongMedium.ttf
+    fi
+    if [ -z "$FONT" ]; then
+        echo 'Chinese font not found: need STHeitiMedium.ttf or STSongMedium.ttf in /usr/java/lib/fonts.'
+        exit 1
+    fi
+fi
 STATE="$BASE/runtime"
 LOCK=/tmp/xiamen-clock.lock
 STOP=/tmp/xiamen-clock.stop
@@ -71,11 +86,17 @@ trap 'exit 0' HUP INT TERM
 
 echo "$(date '+%Y-%m-%d %H:%M:%S %Z'): starting $MODE"
 # Compute-only checks do not paint anything; fail before stopping the GUI.
+echo "UI language: $UI_LANG; font: $FONT"
 if [ ! -x "$FBINK" ] || [ ! -r "$FONT" ] ||
    ! "$FBINK" -q -t "regular=$FONT,px=144,top=180,bottom=350,left=20,right=20,notrunc,compute" -- '23:59' ||
    ! "$FBINK" -q -t "regular=$FONT,px=64,top=535,bottom=170,left=24,right=24,notrunc,compute" -- '-- C' ||
    ! "$FBINK" -q -t "regular=$FONT,px=64,top=535,bottom=170,left=24,right=24,notrunc,compute" -- '-12C'; then
     echo 'FBInk / font preflight failed.'
+    exit 1
+fi
+if [ "$UI_LANG" = zh ] &&
+   ! "$FBINK" -q -t "regular=$FONT,px=28,top=355,bottom=385,left=24,right=24,notrunc,compute" -- '星期五 天气 电量'; then
+    echo 'FBInk / Chinese font preflight failed.'
     exit 1
 fi
 if ! stop lab126_gui; then echo 'Unable to stop stock UI; aborting.'; exit 1; fi
@@ -97,8 +118,46 @@ text() {
     "$FBINK" -q -b -m -t "regular=$FONT,px=$1,top=$2,bottom=$3,left=24,right=24" -- "$4"
 }
 
-CONDITION='Weather unavailable'
-TEMPERATURE='-- C'
+date_line() {
+    if [ "$UI_LANG" = zh ]; then
+        _d=$(date '+%Y-%m-%d')
+        _y=${_d%%-*}
+        _md=${_d#*-}
+        _m=${_md%%-*}
+        _day=${_md#*-}
+        _m=${_m#0}
+        _day=${_day#0}
+        case "$(date '+%w')" in
+            0) _wd='日' ;;
+            1) _wd='一' ;;
+            2) _wd='二' ;;
+            3) _wd='三' ;;
+            4) _wd='四' ;;
+            5) _wd='五' ;;
+            *) _wd='六' ;;
+        esac
+        echo "${_y}年${_m}月${_day}日 星期${_wd}"
+    else
+        date '+%A, %d %B %Y'
+    fi
+}
+
+if [ "$UI_LANG" = zh ]; then
+    STR_CITY='厦门 · 中国'
+    STR_NO_WEATHER='天气不可用'
+    STR_PREVIEW_HINT='测试：2 分钟后返回主界面'
+    STR_RUN_HINT='长按电源键重启，退出时钟'
+    STR_WEATHER_URL='https://wttr.in/Xiamen?m&format=%C%7C%t&lang=zh-cn'
+    TEMPERATURE='--°C'
+else
+    STR_CITY='XIAMEN  /  CHINA'
+    STR_NO_WEATHER='Weather unavailable'
+    STR_PREVIEW_HINT='TEST: returns to Home after 2 minutes'
+    STR_RUN_HINT='Hold power to restart and leave clock'
+    STR_WEATHER_URL='https://wttr.in/Xiamen?m&format=%C%7C%t'
+    TEMPERATURE='-- C'
+fi
+CONDITION=$STR_NO_WEATHER
 WEATHER_AT='--:--'
 if [ -s "$STATE/weather.txt" ]; then
     CONDITION=$(sed -n '1p' "$STATE/weather.txt")
@@ -108,18 +167,22 @@ fi
 draw() {
     FLASH=$1
     "$FBINK" -q -b -k || return 1
-    text 24 65 690 'XIAMEN  /  CHINA' || return 1
+    text 24 65 690 "$STR_CITY" || return 1
     text 144 180 350 "$(date '+%H:%M')" || return 1
-    text 28 355 385 "$(date '+%A, %d %B %Y')" || return 1
+    text 28 355 385 "$(date_line)" || return 1
     text 32 465 280 "$CONDITION" || return 1
     text 64 535 170 "$TEMPERATURE" || return 1
     BAT=$(cat "$BATTERY" 2>/dev/null)
     case "$BAT" in ''|*[!0-9]*) BAT='--' ;; esac
-    text 18 665 100 "Weather $WEATHER_AT  |  Battery $BAT%" || return 1
-    if [ "$MODE" = preview ]; then
-        text 17 732 35 'TEST: returns to Home after 2 minutes' || return 1
+    if [ "$UI_LANG" = zh ]; then
+        text 18 665 100 "天气更新 $WEATHER_AT  |  电量 $BAT%" || return 1
     else
-        text 17 732 35 'Hold power to restart and leave clock' || return 1
+        text 18 665 100 "Weather $WEATHER_AT  |  Battery $BAT%" || return 1
+    fi
+    if [ "$MODE" = preview ]; then
+        text 17 732 35 "$STR_PREVIEW_HINT" || return 1
+    else
+        text 17 732 35 "$STR_RUN_HINT" || return 1
     fi
     if [ "$FLASH" = 1 ]; then "$FBINK" -q -f -w -s; else "$FBINK" -q -w -s; fi
 }
@@ -158,19 +221,27 @@ wifi_off() {
 weather() {
     : > "$STATE/weather-error.txt"
     ensure_wifi || return 1
-    # Fixed location, metric units, ASCII English conditions; no API key required.
+    # Fixed location, metric units; zh UI asks wttr.in for a Chinese condition.
     VALUE=$(curl -fLsS --connect-timeout 5 --max-time 12 \
-        'https://wttr.in/Xiamen?m&format=%C%7C%t' 2>>"$STATE/weather-error.txt") || return 1
+        "$STR_WEATHER_URL" 2>>"$STATE/weather-error.txt") || return 1
     # Reject HTML, multi-line or malformed replies; never execute weather data.
     case "$VALUE" in *'|'*) ;; *) return 1 ;; esac
     C=${VALUE%%|*}; T=${VALUE#*|}
-    case "$C" in ''|*[!a-zA-Z\ \-]*) return 1 ;; esac
-    [ "${#C}" -le 32 ] || return 1
+    C=$(printf '%s' "$C" | tr -d '\r\n' | sed 's/^ *//;s/ *$//')
+    if [ "$UI_LANG" = zh ]; then
+        case "$C" in ''|*'<'*|*'>'*|*'|'*) return 1 ;; esac
+        [ "${#C}" -le 64 ] || return 1
+    else
+        case "$C" in ''|*[!a-zA-Z\ \-]*) return 1 ;; esac
+        [ "${#C}" -le 32 ] || return 1
+    fi
     T=$(printf '%s' "$T" | sed 's/°C/C/;s/^+//')
     case "$T" in *C) N=${T%C} ;; *) return 1 ;; esac
     case "$N" in -*) N=${N#-} ;; esac
     case "$N" in ''|*[!0-9]*) return 1 ;; esac
-    CONDITION=$C; TEMPERATURE=$T; WEATHER_AT=$(date '+%H:%M')
+    CONDITION=$C
+    if [ "$UI_LANG" = zh ]; then TEMPERATURE="${T%C}°C"; else TEMPERATURE=$T; fi
+    WEATHER_AT=$(date '+%H:%M')
     printf '%s\n%s\n%s\n' "$CONDITION" "$TEMPERATURE" "$WEATHER_AT" > "$STATE/weather.txt.tmp"
     mv "$STATE/weather.txt.tmp" "$STATE/weather.txt"
     echo "Weather updated: $CONDITION / $TEMPERATURE"
