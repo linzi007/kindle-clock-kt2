@@ -22,29 +22,32 @@ sh scripts/fetch-fbink.sh
 
 下载脚本从 FBInk 原作者附件取得 1.25.0 PW2 构建，校验压缩包及可执行文件的 SHA-256，只提取 `PW2/bin/fbink` 到 `clock/bin/fbink`。仓库不存放第三方二进制；不会覆盖设备的 hotfix FBInk。
 
-将整个 `clock/` 文件夹复制到 Kindle USB 存储的 `extensions/clock/`，安全弹出后拔线。开始前在 Kindle 设置中连接 Wi-Fi，并确认日期和时间正确。
+将整个 `clock/` 文件夹复制到 Kindle USB 存储的 `extensions/clock/`，安全弹出后拔线。开始前在 Kindle 设置中连接 Wi-Fi，并确认日期和时间正确。首次安装后先运行 **Clock: Suspend Test**；测试通过后再用 **Clock: Start**。
 
 ## 使用
 
 从 KUAL 选择：
 
 - **Clock: Test (2 min)**：显示约两分钟后自动重新加载 Kindle 主界面。建议先用它检查显示和天气。
-- **Clock: Start**：持续运行，每分钟刷新，每五分钟完整刷新减少残影。
+- **Clock: Suspend Test (about 1 min)**：接管屏幕后做 3 轮、每轮 20 秒的 RTC 闹钟 + suspend 测试。3 轮都按预期醒来才写入 `runtime/suspend-ok`，结果写到 `runtime/suspend-test.txt` 和 `runtime/clock.log`；结束后自动恢复主界面。
+- **Clock: Start**：持续运行，每分钟刷新，每五分钟完整刷新减少残影。只有 `runtime/suspend-ok` 存在且找到可写 RTC wakealarm 时才在两次刷新之间 suspend；否则走保持唤醒模式。
 - **Clock: Stop**：写入停止请求；仅在仍能进入 KUAL 时可用。持续时钟会暂停主界面，通常需要长按电源键直到设备重启退出；可能需要约 40 秒。没有开机自启。
 
 时钟进程使用北京时间 `TZ=CST-8`，读取设备系统时钟，不自动校时。固定地点为中国厦门，城市、日期和天气以英文显示；没有室温传感器显示或前光控制。
 
-天气来自 `https://wttr.in/Xiamen?m&format=%C%7C%t`。成功后每小时更新，失败后最多每五分钟重试；连接超时 5 秒、单次请求最多 12 秒，连接 Wi-Fi 最多等待 20 秒。离线时仍显示时间；保留上次成功天气并显示更新时间，无缓存时显示 `Weather unavailable`。
+天气来自 `https://wttr.in/Xiamen?m&format=%C%7C%t`。成功后每小时更新，失败后最多每五分钟重试；连接超时 5 秒、单次请求最多 12 秒，连接 Wi-Fi 最多等待 20 秒。离线时仍显示时间；保留上次成功天气并显示更新时间，无缓存时显示 `Weather unavailable`。每次天气请求结束（成功或失败）都会执行 `wirelessEnable 0` 关掉 Wi-Fi，下一次请求再打开；退出时恢复进入前的 Wi-Fi 状态。运行期间 CPU governor 设为 `powersave`，退出时恢复原值。
 
 ## 实机验证与已知限制
 
 时间、日期、电量及连接 Wi-Fi 后的厦门天气已在 KT2 上确认显示；普通两分钟测试有完整自动恢复主界面的日志。
 
-RTC 深度休眠测试未能在预期的 20 秒内自动返回，日志记录等待 111 秒。本版本已移除休眠测试入口和所有深度休眠调用，即使存在旧的 `runtime/rtc-tested` 标记也不会启用。普通等待模式耗电更高，续航尚未测量。
+旧版删掉深休眠后，时钟运行时整机一直保持 CPU 唤醒，天气请求后也不关 Wi-Fi，因此插着 USB 仍可能净掉电。本版在天气请求后关闭 Wi-Fi（退出时恢复原值）、把 CPU governor 设为 `powersave`（退出时恢复），并新增 `Clock: Suspend Test`：用 `/sys/class/rtc/rtc*/wakealarm` 加 `echo mem > /sys/power/state` 在每分钟之间 suspend。
 
-持续运行时曾出现 Wi-Fi 状态持续为 `PENDING`，网络重连问题仍待调查。天气可能保留旧值，应查看其更新时间。移除休眠后的版本已通过本地模拟回归并部署，仍待用户完成新一轮实机预览；不能据此认定长期运行稳定。
+历史上用 `rtcwake`（rtc1）做的 20 秒休眠测试等到 111 秒才返回，所以旧版删掉了休眠。新的 wakealarm 写法按社区资料避开了 powerd 的 `rtcWakeup` 覆盖路径；必须先在 KT2 上跑 **Clock: Suspend Test**，`runtime/suspend-test.txt` / `runtime/clock.log` 显示 3/3 PASS 后，**Clock: Start** 才会启用 suspend。测试失败或运行中连续 3 次 suspend 失败会退回保持唤醒模式。**2026-12-25 已在这台 KT2 实机验证：Clock: Suspend Test 3/3 PASS，3 轮分别 20s / 20s / 19s 醒来。**
 
-正常退出会恢复 Kindle 主界面和原屏保属性；这次界面重新加载可能出现启动画面。日志位于 `extensions/clock/runtime/clock.log`，天气错误在同目录 `weather-error.txt`。
+持续运行时曾出现 Wi-Fi 状态持续为 `PENDING`，网络重连问题仍待调查。天气可能保留旧值，应查看其更新时间。以上改动已通过本地模拟回归，并在 KT2 上完成 suspend 测试；Clock: Start 下的长期耗电表现尚待观察。
+
+正常退出会恢复 Kindle 主界面、原屏保属性、Wi-Fi 和 CPU governor 原值；这次界面重新加载可能出现启动画面。日志位于 `extensions/clock/runtime/clock.log`，天气错误在同目录 `weather-error.txt`。
 
 ## 诊断和本地检查
 
@@ -57,7 +60,7 @@ sh -n scripts/fetch-fbink.sh
 python3 tests/verify-clock.py
 ```
 
-模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、遗留 RTC 标记和旧休眠测试入口拒绝。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的七个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
+模拟检查覆盖正常/负温天气、畸形响应、离线、Wi-Fi 未连接、字体预检失败、Wi-Fi 用后关闭、governor 恢复，以及 suspend 成功/失败路径。模拟不能替代真实设备的网络、耗电及唤醒验证。`installation-manifest.json` 记录本次部署的七个时钟文件的大小和 SHA-256，包含下载后得到的 FBInk。
 
 ## 来源与许可说明
 

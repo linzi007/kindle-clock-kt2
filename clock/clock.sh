@@ -3,7 +3,7 @@
 # Hardware verified on a KT2 (C6), firmware 5.12.2.2, 600x800 portrait display.
 BASE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 MODE=${1:-preview}
-case "$MODE" in preview|start) ;; *) exit 1 ;; esac
+case "$MODE" in preview|start|suspendtest) ;; *) exit 1 ;; esac
 export TZ=CST-8 LC_ALL=C
 FBINK="$BASE/bin/fbink"
 FONT=/usr/java/lib/fonts/Palatino-Regular.ttf
@@ -11,6 +11,18 @@ STATE="$BASE/runtime"
 LOCK=/tmp/xiamen-clock.lock
 STOP=/tmp/xiamen-clock.stop
 BATTERY=/sys/class/power_supply/max77696-battery/capacity
+POWER_STATE=/sys/power/state
+RTC_WAKEALARM_GLOB='/sys/class/rtc/rtc*/wakealarm'
+CPU_GOVERNOR=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+SUSPEND_OK="$STATE/suspend-ok"
+SUSPEND_RESULT="$STATE/suspend-test.txt"
+SUSPEND_ACTIVE=0
+SUSPEND_FAILS=0
+MAX_SUSPEND_FAILS=3
+SUSPEND_TEST_SECS=20
+SUSPEND_TEST_ROUNDS=3
+MIN_SUSPEND_SECS=10
+WAKEALARMS=''
 mkdir -p "$STATE"
 if ! mkdir "$LOCK" 2>/dev/null; then
     echo 'Clock is already running; leaving it alone.'
@@ -23,12 +35,31 @@ OLD_SS=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null)
 case "$OLD_SS" in 0|1) ;; *) OLD_SS=0 ;; esac
 OLD_WIFI=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)
 case "$OLD_WIFI" in 0|1) ;; *) OLD_WIFI=unknown ;; esac
-WIFI_CHANGED=0
+OLD_GOV=''
+if [ -r "$CPU_GOVERNOR" ]; then OLD_GOV=$(cat "$CPU_GOVERNOR" 2>/dev/null); fi
+
+find_wakealarms() {
+    WAKEALARMS=''
+    for p in $RTC_WAKEALARM_GLOB; do
+        [ -w "$p" ] && WAKEALARMS="$WAKEALARMS $p"
+    done
+    [ -n "$WAKEALARMS" ]
+}
+
+disarm_wakealarms() {
+    [ -n "$WAKEALARMS" ] || return 0
+    for p in $WAKEALARMS; do echo 0 > "$p" 2>/dev/null; done
+}
+
 cleanup() {
     trap '' HUP INT TERM
+    disarm_wakealarms
     lipc-set-prop com.lab126.powerd preventScreenSaver "$OLD_SS" >/dev/null 2>&1
-    if [ "$WIFI_CHANGED" = 1 ] && [ "$OLD_WIFI" != unknown ]; then
+    if [ "$OLD_WIFI" != unknown ]; then
         lipc-set-prop com.lab126.cmd wirelessEnable "$OLD_WIFI" >/dev/null 2>&1
+    fi
+    if [ -n "$OLD_GOV" ]; then
+        printf '%s\n' "$OLD_GOV" > "$CPU_GOVERNOR" 2>/dev/null
     fi
     if [ "$GUI_STOPPED" = 1 ]; then start lab126_gui; fi
     rm -f "$LOCK/pid" "$STOP"
@@ -51,6 +82,14 @@ if ! stop lab126_gui; then echo 'Unable to stop stock UI; aborting.'; exit 1; fi
 GUI_STOPPED=1
 sleep 3
 if ! lipc-set-prop com.lab126.powerd preventScreenSaver 1; then exit 1; fi
+
+if [ -n "$OLD_GOV" ]; then
+    if { echo powersave > "$CPU_GOVERNOR"; } 2>/dev/null; then
+        echo "CPU governor: $OLD_GOV -> powersave"
+    else
+        echo 'CPU governor: could not set powersave; continuing'
+    fi
+fi
 
 text() {
     # getopt parses leading '-' in placeholder/negative temperatures as options
@@ -87,20 +126,20 @@ draw() {
 ensure_wifi() {
     WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
     echo "Wi-Fi before weather request: ${WIFI_STATE:-unknown}"
-    if [ "$WIFI_STATE" != CONNECTED ]; then
-        # The Wi-Fi credentials must have been configured in Kindle Settings.
-        # Enabling the radio cannot join a network that has not been saved.
-        if lipc-set-prop com.lab126.cmd wirelessEnable 1 >>"$STATE/weather-error.txt" 2>&1; then
-            WIFI_CHANGED=1
-        fi
-        WIFI_TRIES=0
-        while [ "$WIFI_TRIES" -lt 20 ]; do
-            WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
-            [ "$WIFI_STATE" = CONNECTED ] && break
-            sleep 1
-            WIFI_TRIES=$((WIFI_TRIES + 1))
-        done
+    # The main loop switches the radio off after every weather attempt; turn
+    # it back on only for this request. Credentials must already have been
+    # configured in Kindle Settings.
+    if ! lipc-set-prop com.lab126.cmd wirelessEnable 1 >>"$STATE/weather-error.txt" 2>&1; then
+        echo 'Wi-Fi is not connected. Could not enable the radio.' >> "$STATE/weather-error.txt"
+        echo 'Weather skipped: Wi-Fi enable failed'
+        return 1
     fi
+    WIFI_TRIES=0
+    while [ "$WIFI_STATE" != CONNECTED ] && [ "$WIFI_TRIES" -lt 20 ]; do
+        sleep 1
+        WIFI_TRIES=$((WIFI_TRIES + 1))
+        WIFI_STATE=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
+    done
     printf 'Wi-Fi state: %s\n' "${WIFI_STATE:-unknown}" >> "$STATE/weather-error.txt"
     if [ "$WIFI_STATE" != CONNECTED ]; then
         echo 'Wi-Fi is not connected. Connect a saved network in Kindle Settings.' >> "$STATE/weather-error.txt"
@@ -110,6 +149,11 @@ ensure_wifi() {
     # Record resolver configuration only, without Wi-Fi names or credentials.
     sed -n '/^[[:space:]]*nameserver[[:space:]]/p' /etc/resolv.conf >> "$STATE/weather-error.txt" 2>/dev/null
     return 0
+}
+wifi_off() {
+    # Keep the radio off during the long wait between weather attempts. The
+    # next ensure_wifi turns it back on; cleanup restores OLD_WIFI on exit.
+    lipc-set-prop com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1
 }
 weather() {
     : > "$STATE/weather-error.txt"
@@ -132,11 +176,118 @@ weather() {
     echo "Weather updated: $CONDITION / $TEMPERATURE"
 }
 
+# --- suspend between one-minute refreshes -------------------------------
+# Directly writing wakealarm and then echoing mem to /sys/power/state is the
+# path that works on a KT2.  Do NOT let powerd drive the sleep here: it would
+# rewrite the alarm from its own rtcWakeup value.  Every alarm is read back
+# and must be a numeric future epoch before we risk a suspend.
+arm_wakealarm() { # $1 = seconds from now
+    WAKE_TARGET=$(( $(date +%s) + $1 ))
+    WAKE_ARMED=0
+    for p in $WAKEALARMS; do
+        echo 0 > "$p" 2>/dev/null
+        echo "$WAKE_TARGET" > "$p" 2>/dev/null
+        WAKE_READBACK=$(cat "$p" 2>/dev/null)
+        echo "RTC wakealarm $p -> ${WAKE_READBACK:-unreadable} (target $WAKE_TARGET)"
+        case "$WAKE_READBACK" in
+            ''|*[!0-9]*) ;;
+            *) if [ "$WAKE_READBACK" -gt "$(date +%s)" ] 2>/dev/null; then
+                   WAKE_ARMED=$((WAKE_ARMED + 1))
+               fi ;;
+        esac
+    done
+    [ "$WAKE_ARMED" -gt 0 ]
+}
+do_suspend() {
+    SUSPEND_S0=$(date +%s)
+    sync
+    if ! echo mem > "$POWER_STATE"; then
+        SLEPT=0
+        return 1
+    fi
+    SLEPT=$(( $(date +%s) - SUSPEND_S0 ))
+    return 0
+}
+note_suspend_failure() {
+    SUSPEND_FAILS=$((SUSPEND_FAILS + 1))
+    if [ "$SUSPEND_ACTIVE" = 1 ] && [ "$SUSPEND_FAILS" -ge "$MAX_SUSPEND_FAILS" ]; then
+        SUSPEND_ACTIVE=0
+        echo "Suspend disabled for this run after $SUSPEND_FAILS failed attempts; staying awake."
+    fi
+}
+suspend_cycle() { # $1 = seconds to sleep; rc 0 only for a complete sleep
+    if ! arm_wakealarm "$1"; then
+        echo 'Suspend: no usable RTC wakealarm (readback not in the future); staying awake.'
+        note_suspend_failure
+        return 1
+    fi
+    if ! do_suspend; then
+        echo 'Suspend: kernel refused the suspend write; staying awake.'
+        disarm_wakealarms
+        note_suspend_failure
+        return 1
+    fi
+    disarm_wakealarms
+    if [ "$SLEPT" -lt $(( $1 * 7 / 8 )) ]; then
+        echo "Suspend: woke after ${SLEPT}s, wanted ${1}s (too short); staying awake."
+        note_suspend_failure
+        return 1
+    fi
+    if [ "$SLEPT" -gt $(( $1 + 30 )) ]; then
+        echo "Suspend: woke after ${SLEPT}s, wanted ${1}s (late wake)."
+        note_suspend_failure
+        return 1
+    fi
+    SUSPEND_FAILS=0
+    echo "Suspend: woke after ${SLEPT}s (wanted ${1}s)"
+    return 0
+}
+
+if [ "$MODE" = suspendtest ]; then
+    echo "=== Suspend test: $SUSPEND_TEST_ROUNDS x $SUSPEND_TEST_SECS seconds ==="
+    if ! find_wakealarms; then
+        echo 'SUSPENDTEST FAIL: no writable RTC wakealarm'
+        printf 'FAIL %s: no writable RTC wakealarm\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$SUSPEND_RESULT"
+        rm -f "$SUSPEND_OK"
+        exit 1
+    fi
+    echo "RTC wakealarm candidates:$WAKEALARMS"
+    SUSPEND_PASSES=0
+    ROUND=1
+    while [ "$ROUND" -le "$SUSPEND_TEST_ROUNDS" ]; do
+        echo "SUSPENDTEST round $ROUND/$SUSPEND_TEST_ROUNDS: sleep $SUSPEND_TEST_SECS seconds"
+        if suspend_cycle "$SUSPEND_TEST_SECS"; then SUSPEND_PASSES=$((SUSPEND_PASSES + 1)); fi
+        ROUND=$((ROUND + 1))
+    done
+    if [ "$SUSPEND_PASSES" -eq "$SUSPEND_TEST_ROUNDS" ]; then
+        echo "SUSPENDTEST PASS: $SUSPEND_PASSES/$SUSPEND_TEST_ROUNDS rounds"
+        printf 'PASS %s: %s/%s rounds slept %ss each\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$SUSPEND_PASSES" "$SUSPEND_TEST_ROUNDS" "$SUSPEND_TEST_SECS" > "$SUSPEND_RESULT"
+        date '+%Y-%m-%d %H:%M:%S' > "$SUSPEND_OK"
+        exit 0
+    fi
+    echo "SUSPENDTEST FAIL: $SUSPEND_PASSES/$SUSPEND_TEST_ROUNDS rounds"
+    printf 'FAIL %s: %s/%s rounds slept %ss each\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$SUSPEND_PASSES" "$SUSPEND_TEST_ROUNDS" "$SUSPEND_TEST_SECS" > "$SUSPEND_RESULT"
+    rm -f "$SUSPEND_OK"
+    exit 1
+fi
+
 BEGAN=$(date +%s)
 ENDS=$((BEGAN + 120))
 LAST_WEATHER=0
 LAST_ATTEMPT=0
 LAST_MINUTE=''
+if [ "$MODE" = start ]; then
+    if [ -f "$SUSPEND_OK" ]; then
+        if find_wakealarms; then
+            SUSPEND_ACTIVE=1
+            echo "Suspend enabled:$WAKEALARMS"
+        else
+            echo 'Suspend unavailable: no writable RTC wakealarm'
+        fi
+    else
+        echo 'Suspend disabled: run Clock: Suspend Test first (runtime/suspend-ok)'
+    fi
+fi
 while [ ! -f "$STOP" ]; do
     NOW=$(date +%s)
     if [ "$MODE" = preview ] && [ "$NOW" -ge "$ENDS" ]; then break; fi
@@ -153,12 +304,20 @@ while [ ! -f "$STOP" ]; do
         LAST_ATTEMPT=$NOW
         # Clock can run offline; unavailable weather is explicitly shown.
         if weather; then LAST_WEATHER=$(date +%s); draw 0 || exit 1; fi
+        wifi_off
     fi
     NOW=$(date +%s)
     WAIT=$((60 - NOW % 60))
     if [ "$MODE" = preview ] && [ $((NOW + WAIT)) -gt "$ENDS" ]; then WAIT=$((ENDS - NOW)); fi
     [ "$WAIT" -gt 0 ] || continue
-    # Deep suspend is disabled: RTC auto-wake failed on this KT2.
+    if [ "$SUSPEND_ACTIVE" = 1 ] && [ "$WAIT" -ge "$MIN_SUSPEND_SECS" ]; then
+        if suspend_cycle "$WAIT"; then
+            continue
+        fi
+        NOW=$(date +%s)
+        WAIT=$((60 - NOW % 60))
+        [ "$WAIT" -gt 0 ] || continue
+    fi
     sleep "$WAIT"
 done
 exit 0
